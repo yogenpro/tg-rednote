@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "service": "tg-rednote",
+  "autonomy_mode": "pr-only",
+  "max_files": 4,
+  "max_file_bytes": 131072,
+  "max_proposal_bytes": 262144,
+  "allowed_paths": [
+    "bot/app/acres.py",
+    "bot/app/comments.py",
+    "bot/app/handlers.py",
+    "bot/app/media.py",
+    "bot/app/page.py",
+    "bot/app/telegram.py",
+    "bot/app/telegraph.py",
+    "bot/app/video.py",
+    "bot/app/xhs.py",
+    "tests/test_*.py"
+  ],
+  "forbidden_paths": [
+    "bot/app/state.py",
+    "bot/app/config.py",
+    "bot/app/main.py",
+    "bot/app/cache.py",
+    "bot/app/logs.py",
+    "bot/Dockerfile*",
+    "bot/requirements.txt",
+    "tests/test_proxy.py",
+    "docker-compose*.yml",
+    "xhs-volume/**",
+    ".github/**"
+  ],
+  "require_new_test_patterns": [
+    "tests/test_*.py"
+  ],
+  "non_code_error_patterns": [
+    {
+      "name": "cookie_or_session_blocked",
+      "pattern": "(?i)(\"kind\":\\s*\"(blocked|login|challenge)\"|cookie.*expired|login.?wall|captcha|1point3acres.*login|need.?login|HTTP 401|HTTP 403|Unauthorized|Forbidden)",
+      "reason": "Expired Xiaohongshu cookie, 1point3acres session, or login/captcha challenge requires human refresh."
+    },
+    {
+      "name": "proxy_egress_failure",
+      "pattern": "(?i)(\"event\":\\s*\"proxy_egress\"|tinyproxy|ProxyError|Cannot connect to proxy|proxy.*refused|proxy.*unreachable)",
+      "reason": "Residential egress proxy outage requires human host/proxy inspection; never bypass PROXY."
+    },
+    {
+      "name": "sidecar_or_network_outage",
+      "pattern": "(?i)(xhs-downloader|HTTP/1\\.1\"\\s*5\\d\\d|\"event\":\\s*\"(poll_error|poll_conflict)\"|ReadTimeout|ConnectTimeout|ConnectError|Name or service not known|Temporary failure in name resolution|ConnectionResetError|HTTP 429|Too Many Requests)",
+      "reason": "Third-party XHS-Downloader sidecar error, Telegram polling conflict/storm, or transient upstream/network outage."
+    }
+  ],
+  "verify_workflow": "ci.yml",
+  "verify_required_jobs": [
+    "pytest (3.12)",
+    "pytest (3.13)"
+  ],
+  "deploy_adapter": "host-pull",
+  "cooldown_hours": 12,
+  "max_attempts_per_fingerprint": 1,
+  "prefer_distinct_reviewer_provider": true,
+  "repair_chain": [
+    "agy_remote",
+    "deepseek:deepseek-reasoner"
+  ],
+  "review_chain": [
+    "deepseek:deepseek-reasoner",
+    "agy_remote"
+  ]
+}

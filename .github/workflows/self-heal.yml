@@ -1,0 +1,40 @@
+name: Self-heal incident recovery
+
+on:
+  repository_dispatch:
+    types: [self-heal-incident]
+  workflow_dispatch:
+    inputs:
+      incident_json:
+        description: Optional JSON string matching yogenpro/self-heal schemas/incident.schema.json
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  heal:
+    if: vars.ENABLE_SELF_HEALING == 'true'
+    uses: yogenpro/self-heal/.github/workflows/heal.yml@91143efe9d34b80e27c53e61f259bcad26ec58e4
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      issues: write
+      statuses: write
+    with:
+      engine_ref: 91143efe9d34b80e27c53e61f259bcad26ec58e4
+      policy_path: .github/self-heal/policy.json
+      incident_json: ${{ github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload) || inputs.incident_json }}
+      repair_prompt_path: .github/self-heal/repair.md
+      review_prompt_path: .github/self-heal/review.md
+      repair_chain: ${{ vars.SELF_HEAL_REPAIR_CHAIN || 'agy_remote,deepseek:deepseek-reasoner' }}
+      review_chain: ${{ vars.SELF_HEAL_REVIEW_CHAIN || 'deepseek:deepseek-reasoner,agy_remote' }}
+      prefer_distinct_reviewer_provider: true
+    secrets:
+      AGY_WORKER_URL: ${{ secrets.AGY_WORKER_URL }}
+      AGY_WORKER_SECRET: ${{ secrets.AGY_WORKER_SECRET }}
+      AGY_CF_ACCESS_CLIENT_ID: ${{ secrets.AGY_CF_ACCESS_CLIENT_ID }}
+      AGY_CF_ACCESS_CLIENT_SECRET: ${{ secrets.AGY_CF_ACCESS_CLIENT_SECRET }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}

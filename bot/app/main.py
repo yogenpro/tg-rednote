@@ -143,7 +143,13 @@ async def run() -> None:
     export_proxy(config)
     state = State(config.state_path)
     telegram = Telegram(config.bot_token, config.api_base, config.http_timeout)
-    downloader = XhsDownloader(config.downloader_url, config.fetch_timeout, config.proxy)
+    downloader = XhsDownloader(
+        config.downloader_url,
+        config.fetch_timeout,
+        config.proxy,
+        auth_token=config.downloader_token,
+        auth_key_file=config.downloader_auth_key_file,
+    )
     bot = Bot(config, state, telegram, downloader)
 
     try:

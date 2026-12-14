@@ -11,8 +11,13 @@ spellings are accepted here.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import logging
 import re
+import time
 from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
@@ -323,8 +328,36 @@ def _usable(html: str) -> bool:
     return bool(((_page_state(html).get("noteData") or {}).get("data") or {}).get("noteData"))
 
 
+_XHS_DOWNLOADER_PROJECT_ID = "JoeanAmier/XHS-Downloader"
+
+
+def build_downloader_token(secret: bytes, now: int | None = None) -> str:
+    """Build a Bearer token matching XHS-Downloader 2.9's HMAC-SHA256 format."""
+    if not secret:
+        raise ValueError("XHS-Downloader auth secret must not be empty")
+    payload = json.dumps(
+        {
+            "create_time": int(time.time() if now is None else now),
+            "project_id": _XHS_DOWNLOADER_PROJECT_ID,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    encoded_payload = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
+    signature = hmac.new(secret, payload, hashlib.sha256).digest()
+    encoded_signature = base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
+    return f"{encoded_payload}.{encoded_signature}"
+
+
 class XhsDownloader:
-    def __init__(self, base_url: str, timeout: float = 120.0, proxy: str = ""):
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = 120.0,
+        proxy: str = "",
+        auth_token: str = "",
+        auth_key_file: Path | None = None,
+    ):
         """`proxy` covers XHS itself, never the sidecar.
 
         The sidecar sits on the compose network one hop away; sending that hop
@@ -335,6 +368,10 @@ class XhsDownloader:
         """
         self._base = base_url.rstrip("/")
         self._proxy = proxy or None
+        self._auth_token = auth_token.strip()
+        self._auth_key_file = auth_key_file
+        self._cached_key_stat: tuple[int, int] | None = None
+        self._cached_key_token: str = ""
         # To the sidecar: local, direct.
         self._api = httpx.AsyncClient(timeout=timeout, trust_env=False)
         # To XHS: short-link redirects and the note page a comment scrape reads.
@@ -342,6 +379,28 @@ class XhsDownloader:
             timeout=timeout, headers=BROWSER_HEADERS, proxy=self._proxy
         )
         self._comment_timeout = min(20.0, timeout)
+
+    def _api_headers(self) -> dict[str, str]:
+        """Optional Bearer auth header for XHS-Downloader 2.9+ /xhs/detail."""
+        if self._auth_token:
+            return {"Authorization": f"Bearer {self._auth_token}"}
+        if self._auth_key_file is None:
+            return {}
+        try:
+            st = self._auth_key_file.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+            if sig != self._cached_key_stat or not self._cached_key_token:
+                token = build_downloader_token(self._auth_key_file.read_bytes())
+                self._cached_key_stat = sig
+                self._cached_key_token = token
+            return {"Authorization": f"Bearer {self._cached_key_token}"}
+        except (OSError, ValueError) as exc:
+            log.warning(
+                "could not load downloader auth key: %s",
+                type(exc).__name__,
+                extra=fields(event="downloader_auth_error", error=type(exc).__name__),
+            )
+            return {}
 
     def set_cookie(self, cookie: str | None) -> None:
         """Give the bot's *own* XHS requests the same session as the sidecar.
@@ -489,7 +548,12 @@ class XhsDownloader:
             # environment the bot exports the proxy into cannot reach it.
             payload["proxy"] = self._proxy
         try:
-            response = await self._api.post(f"{self._base}/xhs/detail", json=payload)
+            headers = self._api_headers()
+            response = await self._api.post(
+                f"{self._base}/xhs/detail",
+                json=payload,
+                headers=headers or None,
+            )
             response.raise_for_status()
             body = response.json()
         except httpx.HTTPError as exc:

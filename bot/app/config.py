@@ -38,6 +38,10 @@ class Config:
     # a wedged poller from a quiet one.
     heartbeat_path: Path = Path("/tmp/heartbeat")
     downloader_url: str = "http://xhs-downloader:5556"
+    # Optional XHS-Downloader 2.9+ Bearer auth: either a pre-generated token or
+    # a read-only path to XHS-Downloader's auth_secret.key used to derive one.
+    downloader_token: str = ""
+    downloader_auth_key_file: Path | None = None
 
     # Optional fully-scripted bootstrap (PLAN §7).
     owner_id: int | None = None
@@ -96,6 +100,7 @@ class Config:
                 "TG_BOT_TOKEN is required. Get one from @BotFather and put it in .env"
             )
         owner_raw = os.environ.get("OWNER_ID", "").strip()
+        auth_key_raw = os.environ.get("XHS_DOWNLOADER_AUTH_KEY_FILE", "").strip()
         return cls(
             bot_token=token,
             state_path=Path(os.environ.get("STATE_PATH", "/data/state.json")),
@@ -103,6 +108,8 @@ class Config:
             downloader_url=os.environ.get(
                 "XHS_DOWNLOADER_URL", "http://xhs-downloader:5556"
             ).rstrip("/"),
+            downloader_token=os.environ.get("XHS_DOWNLOADER_TOKEN", "").strip(),
+            downloader_auth_key_file=Path(auth_key_raw) if auth_key_raw else None,
             owner_id=int(owner_raw) if owner_raw else None,
             media_mode=_env_choice("MEDIA_MODE", "auto", {"auto", "url", "upload"}),
             live_photos=_env_choice("LIVE_PHOTOS", "still", {"still", "video", "both"}),

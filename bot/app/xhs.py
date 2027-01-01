@@ -37,8 +37,9 @@ BROWSER_HEADERS = {
 }
 
 # CJK punctuation is excluded so pasted share blurbs don't glue trailing
-# characters onto the URL. Both share domains appear in the wild: xhslink.com
-# from the international app, xhslink.cn from the mainland one.
+# characters onto the URL. Three short-link domains appear in the wild:
+# xhslink.com and r.rednote.com from the international app, xhslink.cn from the
+# mainland one.
 #
 # rednote.com is the international face of the same site. It serves the very
 # same note pages (verified: identical noteData and comments for one note), and
@@ -47,8 +48,8 @@ BROWSER_HEADERS = {
 _TAIL = r"[^\s\"<>\\^`{|}，。；！？、【】《》]+"
 _NOTE_PATH = r"(?:explore|discovery/item|user/profile)"
 LINK_RE = re.compile(
-    r"(?:https?://)?(?:"
-    rf"xhslink\.(?:com|cn)/{_TAIL}"
+    r"(?:https?://|(?<![a-z0-9._/@-]))(?:"
+    rf"(?:xhslink\.(?:com|cn)|r\.rednote\.com)/{_TAIL}"
     rf"|(?:www\.)?xiaohongshu\.(?:com|cn)/{_NOTE_PATH}/{_TAIL}"
     rf"|(?:www\.)?rednote\.com/{_NOTE_PATH}/{_TAIL}"
     r")",
@@ -57,7 +58,8 @@ LINK_RE = re.compile(
 
 # What the sidecar's own extractor recognises (XHS-Downloader 2.7): xhslink.com
 # short links, and www.xiaohongshu.com long links. Anything else — an
-# xhslink.cn share, a www-less host — has to be resolved to that shape first.
+# xhslink.cn or r.rednote.com share, a www-less host — has to be resolved to
+# that shape first.
 # Only a canonical long URL goes to the sidecar untouched. Short links are
 # resolved here: the sidecar's own resolver fails intermittently
 # ("提取小红书作品链接失败") on links that redirect perfectly well from here.
@@ -73,7 +75,15 @@ _LONG_NOTE_RE = re.compile(
 # Which domain a link arrived on. The sidecar only knows xiaohongshu.com, so
 # that hop is always rewritten; the bot's own page fetches follow the link the
 # user actually shared, because that is the domain their session is on.
-_REDNOTE_RE = re.compile(r"^https?://(?:www\.)?rednote\.com", re.IGNORECASE)
+# `_REDNOTE_RE` matches note-page hosts only (used by `sibling_host`, so an
+# unresolved `r.rednote.com/o/…` link is never rewritten to a broken
+# `www.xiaohongshu.com/o/…` URL), while `_REDNOTE_SHARE_RE` also matches the
+# `r.rednote.com` short-link host so `page_url_for` keeps resolved shares on
+# `www.rednote.com` first.
+_REDNOTE_RE = re.compile(r"^https?://(?:www\.)?rednote\.com(?:/|$)", re.IGNORECASE)
+_REDNOTE_SHARE_RE = re.compile(
+    r"^https?://(?:(?:www|r)\.)?rednote\.com(?:/|$)", re.IGNORECASE
+)
 _NOTE_ID_RE = re.compile(r"/(?:explore|item)/([0-9a-zA-Z]+)")
 _PROFILE_NOTE_RE = re.compile(r"/user/profile/[0-9a-zA-Z]+/([0-9a-zA-Z]+)")
 # A profile with nothing after it. XHS share sheets produce these from a user's
@@ -99,18 +109,19 @@ _BLANK_RUN_RE = re.compile(r"\n{3,}")
 
 
 def find_link(text: str) -> str | None:
-    match = LINK_RE.search(text or "")
-    if not match:
-        return None
-    url = match.group(0).rstrip(".,!?;:)]}'\"")
-    return url if url.lower().startswith("http") else f"https://{url}"
+    for match in LINK_RE.finditer(text or ""):
+        url = match.group(0).rstrip(".,!?;:)]}'\"")
+        if not LINK_RE.fullmatch(url):
+            continue
+        return url if url.lower().startswith("http") else f"https://{url}"
+    return None
 
 
 def cache_key(url: str) -> str:
     """Note ID when the URL carries one, otherwise the share URL itself.
 
-    Short xhslink URLs hide the ID until resolved, but a given share link is
-    stable, so keying on it is equivalent for repeat shares.
+    Short share URLs (xhslink, r.rednote.com) hide the ID until resolved, but a
+    given share link is stable, so keying on it is equivalent for repeat shares.
     """
     for pattern in (_NOTE_ID_RE, _PROFILE_NOTE_RE):
         match = pattern.search(url)
@@ -127,7 +138,7 @@ def _normalise_host(url: str) -> str:
     once the domain is rewritten (verified live against XHS-Downloader 2.7).
     """
     return re.sub(
-        r"^(https?://)(?:www\.)?(?:xiaohongshu\.(?:com|cn)|rednote\.com)",
+        r"^(https?://)(?:www\.)?(?:xiaohongshu\.(?:com|cn)|rednote\.com)(?=/|$)",
         r"\1www.xiaohongshu.com",
         url,
         flags=re.IGNORECASE,
@@ -145,10 +156,16 @@ def sibling_host(url: str) -> str:
     """
     if _REDNOTE_RE.match(url):
         return re.sub(
-            r"^(https?://)(?:www\.)?rednote\.com", r"\1www.xiaohongshu.com", url, flags=re.IGNORECASE
+            r"^(https?://)(?:www\.)?rednote\.com(?=/|$)",
+            r"\1www.xiaohongshu.com",
+            url,
+            flags=re.IGNORECASE,
         )
     return re.sub(
-        r"^(https?://)(?:www\.)?xiaohongshu\.com", r"\1www.rednote.com", url, flags=re.IGNORECASE
+        r"^(https?://)(?:www\.)?xiaohongshu\.com(?=/|$)",
+        r"\1www.rednote.com",
+        url,
+        flags=re.IGNORECASE,
     )
 
 
@@ -158,11 +175,12 @@ def page_url_for(sidecar_url: str, shared: str) -> str:
     Both domains serve the same page, but a cookie belongs to one of them. The
     sidecar hop is always xiaohongshu.com because that is all it recognises;
     the requests this process makes follow the domain the link came in on, so
-    a rednote.com account's session applies to a rednote.com link.
+    a rednote.com account's session applies to a rednote.com (or r.rednote.com)
+    link.
     """
-    if _REDNOTE_RE.match(shared or ""):
+    if _REDNOTE_SHARE_RE.match(shared or ""):
         return re.sub(
-            r"^(https?://)(?:www\.)?xiaohongshu\.com",
+            r"^(https?://)(?:www\.)?xiaohongshu\.com(?=/|$)",
             r"\1www.rednote.com",
             sidecar_url,
             flags=re.IGNORECASE,
@@ -426,8 +444,9 @@ class XhsDownloader:
         """Reshape a link into something the sidecar's extractor recognises.
 
         The sidecar only knows xhslink.com and www.xiaohongshu.com, so an
-        xhslink.cn share has to be redirected here first; the `xsec_token` that
-        makes a cookieless fetch work rides along in the final URL.
+        xhslink.cn or r.rednote.com share has to be redirected here first; the
+        `xsec_token` that makes a cookieless fetch work rides along in the
+        final URL.
 
         Only *short* links are followed over the network. A long note URL just
         gets its host normalised — following it risks landing on the login-wall

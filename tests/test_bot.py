@@ -52,6 +52,26 @@ def visible(html: str) -> str:
         ("http://xhslink.cn/a/AbC123", "http://xhslink.cn/a/AbC123"),
         ("看看这个 https://xhslink.cn/m/2Xy9Q，很好吃", "https://xhslink.cn/m/2Xy9Q"),
         ("https://xiaohongshu.cn/explore/650a?x=1", "https://xiaohongshu.cn/explore/650a?x=1"),
+        # International RedNote short share links (notes /o/... and profiles /m/...).
+        ("https://r.rednote.com/o/AbC123", "https://r.rednote.com/o/AbC123"),
+        ("http://r.rednote.com/o/AbC123", "http://r.rednote.com/o/AbC123"),
+        ("https://r.rednote.com/m/Prof456", "https://r.rednote.com/m/Prof456"),
+        ("r.rednote.com/o/AbC123", "https://r.rednote.com/o/AbC123"),
+        ("看看这个r.rednote.com/o/AbC123，很好吃", "https://r.rednote.com/o/AbC123"),
+        ("58 复制本条信息，打开【小红书】App查看！ https://r.rednote.com/o/AbC123?foo=1&bar=2。", "https://r.rednote.com/o/AbC123?foo=1&bar=2"),
+        ("check (https://r.rednote.com/o/AbC123?x=1).", "https://r.rednote.com/o/AbC123?x=1"),
+        # Host/path boundary and empty-path guards.
+        ("https://other.rednote.com/o/AbC123", None),
+        ("https://other.rednote.com/explore/650a", None),
+        ("https://a.r.rednote.com/o/AbC123", None),
+        ("foo-r.rednote.com/o/AbC123", None),
+        ("foo_r.rednote.com/o/AbC123", None),
+        ("user@r.rednote.com/o/AbC123", None),
+        ("https://example.com/r.rednote.com/o/AbC123", None),
+        ("https://r.rednote.com/", None),
+        ("https://r.rednote.com", None),
+        ("r.rednote.com/", None),
+        ("Check https://r.rednote.com/.", None),
     ],
 )
 def test_find_link(text, expected):
@@ -124,6 +144,17 @@ def test_sibling_host_swaps_both_ways():
     )
     assert sibling_host("https://www.rednote.com/explore/1") == (
         "https://www.xiaohongshu.com/explore/1"
+    )
+    assert sibling_host("https://rednote.com/explore/1") == (
+        "https://www.xiaohongshu.com/explore/1"
+    )
+    # r.rednote.com is a short-link host, not a note-page host: never rewrite
+    # an unresolved share into a bogus www.xiaohongshu.com/o/... URL.
+    assert sibling_host("https://r.rednote.com/o/AbC123") == (
+        "https://r.rednote.com/o/AbC123"
+    )
+    assert sibling_host("https://rednote.com.example/explore/1") == (
+        "https://rednote.com.example/explore/1"
     )
 
 
@@ -256,6 +287,20 @@ def test_the_page_is_read_from_the_domain_the_link_arrived_on():
     sidecar = _normalise_host(shared)
     assert page_url_for(sidecar, shared) == "https://www.rednote.com/explore/650a?xsec_token=t"
 
+    # r.rednote.com short links also belong to rednote.com, so resolved pages
+    # are read from www.rednote.com first (with www.xiaohongshu.com as fallback).
+    resolved = "https://www.xiaohongshu.com/discovery/item/650a?xsec_token=t"
+    assert page_url_for(resolved, "https://r.rednote.com/o/AbC123") == (
+        "https://www.rednote.com/discovery/item/650a?xsec_token=t"
+    )
+    assert page_url_for(resolved, "http://r.rednote.com/o/AbC123") == (
+        "https://www.rednote.com/discovery/item/650a?xsec_token=t"
+    )
+    assert page_url_for("https://r.rednote.com/o/AbC123", "https://r.rednote.com/o/AbC123") == (
+        "https://r.rednote.com/o/AbC123"
+    )
+    assert page_url_for(resolved, "https://other.rednote.com/o/AbC123") == resolved
+
     plain = "https://www.xiaohongshu.com/explore/650a"
     assert page_url_for(plain, plain) == plain
 
@@ -295,6 +340,8 @@ def test_cache_key_prefers_note_id():
     assert cache_key("https://www.xiaohongshu.com/discovery/item/650a?x=1") == "650a"
     assert cache_key("https://www.xiaohongshu.com/user/profile/u1/650a?x=1") == "650a"
     assert cache_key("https://xhslink.com/a/AbC?x=1") == "https://xhslink.com/a/AbC"
+    assert cache_key("https://r.rednote.com/o/AbC?x=1") == "https://r.rednote.com/o/AbC"
+    assert cache_key("https://r.rednote.com/o/AbC/") == "https://r.rednote.com/o/AbC"
 
 
 # ---- payload normalisation -------------------------------------------
@@ -1857,6 +1904,169 @@ async def test_a_note_under_a_profile_is_still_a_note():
         await downloader.detail("https://www.xiaohongshu.com/user/profile/u1/650a?x=1")
     await downloader.aclose()
     assert caught.value.kind == "blocked"  # it reached the sidecar, as it should
+
+
+@pytest.mark.asyncio
+async def test_r_rednote_short_link_resolves_two_hops_and_reads_rednote_first():
+    """Observed live: r.rednote.com/o/<id> -> 302 www.xiaohongshu.com -> 302 www.rednote.com.
+
+    The sidecar receives the normalised www.xiaohongshu.com URL, while the bot's
+    own page fetch (enrich/from_page) starts on www.rednote.com and falls back
+    to www.xiaohongshu.com if walled.
+    """
+    from app.xhs import XhsDownloader
+
+    xhs_url = "https://www.xiaohongshu.com/discovery/item/650a?source=webshare&xsec_token=tok"
+    rednote_url = "https://www.rednote.com/discovery/item/650a?source=webshare&xsec_token=tok"
+    hops: list[str] = []
+    sidecar_urls: list[str] = []
+    enrich_hosts: list[str] = []
+
+    def resolve_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        hops.append(url)
+        if url == "https://r.rednote.com/o/AbC123":
+            return httpx.Response(302, request=request, headers={"Location": xhs_url})
+        if url == xhs_url:
+            return httpx.Response(302, request=request, headers={"Location": rednote_url})
+        assert url == rednote_url
+        return httpx.Response(200, request=request, html="<html>ok</html>")
+
+    def api_handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        sidecar_urls.append(payload["url"])
+        return httpx.Response(200, request=request, json={"message": "ok", "data": IMAGE_PAYLOAD})
+
+    def enrich_handler(request: httpx.Request) -> httpx.Response:
+        enrich_hosts.append(request.url.host)
+        if request.url.host == "www.rednote.com":
+            # Walled on www.rednote.com -> should fall back to www.xiaohongshu.com.
+            return httpx.Response(200, request=request, html="<html>walled</html>")
+        return httpx.Response(200, request=request, html=_served_note_page("650a", comments=2))
+
+    downloader = XhsDownloader("http://sidecar")
+    await downloader.aclose()
+    downloader._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(resolve_handler), follow_redirects=True
+    )
+    downloader._api = httpx.AsyncClient(transport=httpx.MockTransport(api_handler))
+    try:
+        note = await downloader.detail("https://r.rednote.com/o/AbC123")
+        assert hops == ["https://r.rednote.com/o/AbC123", xhs_url, rednote_url]
+        assert sidecar_urls == [xhs_url]
+        assert note.page_url == rednote_url
+
+        await downloader._client.aclose()
+        downloader._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(enrich_handler), follow_redirects=True
+        )
+        comments = await downloader.enrich(note, 5)
+        assert enrich_hosts == ["www.rednote.com", "www.xiaohongshu.com"]
+        assert len(comments) == 2
+    finally:
+        await downloader.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "wall_url",
+    [
+        (
+            "https://www.rednote.com/404?source=/404/sec_byOrsOFI"
+            "?redirectPath=https%3A%2F%2Fwww.rednote.com%2Fdiscovery%2Fitem%2F650a"
+            "%3Fxsec_token%3Dtok&error_code=300031"
+        ),
+        (
+            "https://www.xiaohongshu.com/website-login/error?redirectPath="
+            "https%3A%2F%2Fwww.xiaohongshu.com%2Fdiscovery%2Fitem%2F650a%3Fxsec_token%3Dtok"
+        ),
+    ],
+)
+async def test_r_rednote_short_link_unwraps_wall_during_resolve(wall_url):
+    from app.xhs import XhsDownloader
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "r.rednote.com":
+            return httpx.Response(302, request=request, headers={"Location": wall_url})
+        return httpx.Response(200, request=request, html="<html>wall</html>")
+
+    downloader = XhsDownloader("http://sidecar")
+    await downloader.aclose()
+    downloader._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    )
+    try:
+        resolved = await downloader.resolve("https://r.rednote.com/o/AbC123")
+        assert resolved == "https://www.xiaohongshu.com/discovery/item/650a?xsec_token=tok"
+    finally:
+        await downloader.aclose()
+
+
+@pytest.mark.asyncio
+async def test_r_rednote_profile_short_link_is_rejected_without_calling_sidecar():
+    """Observed live: r.rednote.com/m/<id> -> 302 www.xiaohongshu.com/user/profile/<uid>
+    -> 302 www.rednote.com/user/profile/<uid>, rejected before touching the sidecar."""
+    from app.xhs import XhsDownloader, XhsError
+
+    xhs_profile = "https://www.xiaohongshu.com/user/profile/5a049e6711be1068daa1c076?xsec_token=tok"
+    rednote_profile = "https://www.rednote.com/user/profile/5a049e6711be1068daa1c076?xsec_token=tok"
+
+    def resolve_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "https://r.rednote.com/m/Prof456":
+            return httpx.Response(302, request=request, headers={"Location": xhs_profile})
+        if url == xhs_profile:
+            return httpx.Response(302, request=request, headers={"Location": rednote_profile})
+        return httpx.Response(200, request=request, html="<html>profile</html>")
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"the sidecar was called with {request.url}")
+
+    downloader = XhsDownloader("http://sidecar")
+    await downloader.aclose()
+    downloader._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(resolve_handler), follow_redirects=True
+    )
+    downloader._api = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
+    try:
+        with pytest.raises(XhsError) as caught:
+            await downloader.detail("https://r.rednote.com/m/Prof456")
+        assert caught.value.kind == "profile"
+    finally:
+        await downloader.aclose()
+
+
+@pytest.mark.asyncio
+async def test_unresolved_r_rednote_does_not_try_bogus_xiaohongshu_sibling():
+    """If r.rednote.com fails to resolve, _page() must not rewrite it into
+    www.xiaohongshu.com/o/<id> as a sibling fallback."""
+    from app.xhs import XhsDownloader, XhsError
+
+    seen_client_urls: list[str] = []
+
+    def client_handler(request: httpx.Request) -> httpx.Response:
+        seen_client_urls.append(str(request.url))
+        raise httpx.ConnectError("proxy unreachable", request=request)
+
+    downloader = XhsDownloader("http://sidecar")
+    await downloader.aclose()
+    downloader._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(client_handler), follow_redirects=True
+    )
+    downloader._api = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(500, request=r, text="boom"))
+    )
+    try:
+        with pytest.raises(XhsError) as caught:
+            await downloader.detail("https://r.rednote.com/o/AbC123")
+        assert caught.value.kind == "network"
+        # Once in resolve(), once in from_page() -> never www.xiaohongshu.com/o/AbC123.
+        assert seen_client_urls == [
+            "https://r.rednote.com/o/AbC123",
+            "https://r.rednote.com/o/AbC123",
+        ]
+    finally:
+        await downloader.aclose()
 
 
 # ---- logs a machine can read -----------------------------------------

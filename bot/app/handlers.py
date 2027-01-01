@@ -626,7 +626,10 @@ class Bot:
         if command.startswith("/"):
             await self._reply(chat_id, "Unknown command. /help")
             return
-        if any(marker in " ".join(candidates).lower() for marker in ("xhslink", "xiaohongshu", "xhs.cn")):
+        if any(
+            marker in " ".join(candidates).lower()
+            for marker in ("xhslink", "xiaohongshu", "xhs.cn", "rednote.com")
+        ):
             await self._reply(
                 chat_id,
                 "That looks like a RedNote share, but I couldn't parse a link out of it. "

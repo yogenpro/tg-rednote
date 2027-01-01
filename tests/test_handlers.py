@@ -264,9 +264,34 @@ async def test_unparseable_rednote_share_says_so_instead_of_going_silent(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "看看这个 https://r.rednote.com/",
+        "check r.rednote.com",
+        "https://other.rednote.com/o/AbC123",
+    ],
+)
+async def test_unparseable_rednote_com_share_says_so(tmp_path, text):
+    bot, telegram, _state = make_bot(tmp_path, owner=7)
+    await bot.handle_update(message(text, user=7))
+    assert "couldn't parse a link" in telegram.texts
+
+
+@pytest.mark.asyncio
+async def test_r_rednote_short_link_works_in_dm(tmp_path):
+    downloader = FakeDownloader(note=NOTE)
+    bot, _telegram, _state = make_bot(tmp_path, downloader=downloader, owner=7)
+    await bot.handle_update(message("看看这个r.rednote.com/o/AbC123，很不错", user=7))
+    assert downloader.calls == [("https://r.rednote.com/o/AbC123", None)]
+    assert len(bot.sender.sends) == 1
+
+
+@pytest.mark.asyncio
 async def test_ordinary_chatter_is_still_ignored(tmp_path):
     bot, telegram, _state = make_bot(tmp_path, owner=7)
     await bot.handle_update(message("hey how are you", user=7))
+    await bot.handle_update(message("I saw a recipe on RedNote today", user=7))
     assert telegram.sent == []
 
 
@@ -1750,3 +1775,28 @@ async def test_a_profile_link_in_a_group_is_still_silent(tmp_path):
     await bot.handle_update(group_message("https://xhslink.cn/m/58soZQrmwkW"))
 
     assert all(chat != WATCHED for chat, _text in telegram.sent), telegram.sent
+
+
+@pytest.mark.asyncio
+async def test_r_rednote_short_link_publishes_from_watched_group(tmp_path):
+    downloader = FakeDownloader(note=NOTE)
+    bot, telegram, state = channel_bot(tmp_path, downloader=downloader)
+    state.allow_group(WATCHED, "Some Group", 1)
+
+    await bot.handle_update(group_message("看看这个 https://r.rednote.com/o/AbC123，"))
+
+    assert downloader.calls == [("https://r.rednote.com/o/AbC123", None)]
+    assert len(bot.sender.sends) == 1
+    assert any(chat == WATCHED and "https://t.me/mychannel/" in text for chat, text in telegram.sent)
+
+
+@pytest.mark.asyncio
+async def test_unparseable_r_rednote_in_watched_group_stays_silent(tmp_path):
+    downloader = FakeDownloader(note=NOTE)
+    bot, telegram, state = channel_bot(tmp_path, downloader=downloader)
+    state.allow_group(WATCHED, "Some Group", 1)
+
+    await bot.handle_update(group_message("check https://r.rednote.com/"))
+
+    assert downloader.calls == []
+    assert telegram.sent == []

@@ -47,10 +47,12 @@ URL to `POST /xhs/detail` and it answers `提取小红书作品链接失败`; re
 www.xiaohongshu.com and the identical note fetches fine. The *page*, though, serves the same
 `noteData` and the same comments from either domain — verified side by side on one note. So the
 sidecar hop is always normalised, while `page_url_for` keeps the bot's own fetches on whichever
-domain the link arrived on. That is not tidiness: an account lives on one domain or the other
-(international accounts are on rednote.com), a cookie goes with it, and the requests this
-process makes are the ones that meet the walls. Sharing a rednote.com link is therefore what
-makes a rednote.com session apply.
+domain the link arrived on (including `r.rednote.com` short links via `_REDNOTE_SHARE_RE`, while
+`_REDNOTE_RE` stays scoped to note-page hosts so `sibling_host` never rewrites an unresolved
+`r.rednote.com/o/…` URL into a broken `www.xiaohongshu.com/o/…`). That is not tidiness: an
+account lives on one domain or the other (international accounts are on rednote.com), a cookie
+goes with it, and the requests this process makes are the ones that meet the walls. Sharing a
+`rednote.com` or `r.rednote.com` link is therefore what makes a rednote.com session apply.
 
 **One site, two front doors, and not one gate.** A page refused on one domain is worth exactly
 one retry on the other: measured with a valid `xsec_token`, xiaohongshu.com answered the
@@ -63,9 +65,12 @@ gets no such fallback — it rejects rednote.com outright — so this is purely 
 this process makes.
 
 **Resolve short links here, not in the sidecar.** The sidecar's own resolver intermittently
-returns `提取小红书作品链接失败` for `xhslink.com` links that redirect fine from this process.
-`XhsDownloader.resolve()` follows short links with browser headers and hands the sidecar a
-canonical `www.xiaohongshu.com/...` URL carrying the `xsec_token`. Long URLs are only
+returns `提取小红书作品链接失败` for `xhslink.com` links that redirect fine from this process,
+and does not recognise `r.rednote.com` at all (`r.rednote.com/o/…` and `/m/…` redirect in two
+hops: `302` → `www.xiaohongshu.com` → `302` → `www.rednote.com`). `XhsDownloader.resolve()`
+follows short links with browser headers and hands the sidecar a canonical
+`www.xiaohongshu.com/...` URL carrying the `xsec_token` (while `_PROFILE_ONLY_RE` rejects
+resolved `/user/profile/<id>` links before the sidecar is called). Long URLs are only
 string-normalised — following them lands on `/website-login/error?redirectPath=…` and throws the
 note id away (`_unwrap_login_wall` recovers it if a redirect does end there).
 

@@ -85,18 +85,20 @@ the bot before you gets nothing but a "this instance is unclaimed" notice.
 
 (For scripted deploys, set `OWNER_ID` in `.env` instead and the pairing step is skipped.)
 
-**5. Send it a link.** Copy a share link out of the RedNote app — `http://xhslink.com/a/…` —
-and paste it in. Pasting the whole Chinese share blurb is fine; the link gets picked out of it.
+**5. Send it a link.** Copy a share link out of the RedNote app — `http://xhslink.com/a/…` or
+`https://r.rednote.com/o/…` — and paste it in. Pasting the whole Chinese share blurb is fine;
+the link gets picked out of it.
 
 ---
 
-**`rednote.com` links work too.** It is the same site under its international name, and it
-serves the same notes — and usefully, not always at the same moment: when one domain walls a
-page fetch, the bot retries the other, which recovers notes that would otherwise come back
-without comments or without a video's smaller renditions. If your account is on rednote.com rather than xiaohongshu.com, share
-the rednote.com form of a link: the bot's own page fetches follow the domain you shared, so
-that is what makes a rednote.com session apply. (The downloader sidecar only speaks
-xiaohongshu.com, so that hop is rewritten for it either way.)
+**`rednote.com` and `r.rednote.com` links work too.** It is the same site under its
+international name, and it serves the same notes — and usefully, not always at the same moment:
+when one domain walls a page fetch, the bot retries the other, which recovers notes that would
+otherwise come back without comments or without a video's smaller renditions. If your account is
+on rednote.com rather than xiaohongshu.com, share the `rednote.com` or `r.rednote.com` form of a
+link: the bot resolves `r.rednote.com` redirects itself and keeps its own page fetches on
+`www.rednote.com` first, so that is what makes a rednote.com session apply. (The downloader
+sidecar only speaks xiaohongshu.com, so that hop is rewritten for it either way.)
 
 ## Do you need a cookie?
 
